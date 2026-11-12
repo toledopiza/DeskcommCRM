@@ -45,6 +45,8 @@ check() {
 mkdir -p "$TMP/bin"
 printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/crond"
 chmod +x "$TMP/bin/crond"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/sleep"
+chmod +x "$TMP/bin/sleep"
 
 rodar() { # $1 = valor de INTERNAL_SECRET ("" = ausente)
   local out="$TMP/crontab"
@@ -68,6 +70,10 @@ check "as $ROTAS_CODIGO rotas do código estão no crontab (achei $ROTAS_CRONTAB
   test "$ROTAS_CODIGO" -eq "$ROTAS_CRONTAB"
 check "uma linha por cron, nenhuma vazia" \
   test "$(grep -c . "$TMP/crontab")" -eq "$(wc -l < "$TMP/crontab" | tr -d ' ')"
+
+echo "scheduler: distribui as rotinas dentro do mesmo minuto"
+check "cada rotina tem um segundo distinto entre 0 e 59" \
+  awk '{ if ($6 != "sleep" || $7 != (NR-1) ";" || NR > 60) exit 1 } END { if (NR == 0) exit 1 }' "$TMP/crontab"
 
 echo "scheduler: o segredo fica fora da linha de comando dos jobs"
 MARCADOR='marcador-do-segredo-7f3a9c'

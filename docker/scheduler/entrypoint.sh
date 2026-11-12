@@ -224,6 +224,7 @@ printf 'Authorization: Bearer %s\n' "$INTERNAL_SECRET" > "$AUTH_FILE"
 chmod 600 "$AUTH_FILE"
 
 : > "$DESTINO"
+atraso=0
 echo "$CRONS" | while IFS='|' read -r quando timeout rota; do
   [ -n "$rota" ] || continue
   # `>/dev/null` só no STDOUT: o corpo da resposta é grande e não interessa aqui.
@@ -238,8 +239,11 @@ echo "$CRONS" | while IFS='|' read -r quando timeout rota; do
   # uma linha a mais: o `||` só dispara em falha.
   # % é proibido aqui (crontab de vixie trata como início de stdin) e `$`/crase
   # seriam reavaliados pelo sh do crond — nenhum dos dois aparece na mensagem.
-  printf '%s curl -fsS -m%s -H '"'"'@%s'"'"' "%s/%s" >/dev/null || echo "deskcomm-cron: FALHOU %s — veja o erro do curl logo acima; se for 401 ou 403, o segredo que este scheduler manda não é o que o app enxerga: confira INTERNAL_SECRET/INTERNAL_CRON_SECRET no .env e rode docker compose up -d --force-recreate app scheduler" >&2\n' \
-    "$quando" "$timeout" "$AUTH_FILE" "$APP_ORIGIN" "$rota" "$rota" >> "$DESTINO"
+  # Distribui os disparos pelo minuto para não lotar o banco com rotinas ociosas.
+  [ "$atraso" -lt 60 ] || { echo "scheduler: mais de 60 rotinas; reveja a distribuição." >&2; exit 1; }
+  printf '%s sleep %s; curl -fsS -m%s -H '"'"'@%s'"'"' "%s/%s" >/dev/null || echo "deskcomm-cron: FALHOU %s — veja o erro do curl logo acima; se for 401 ou 403, o segredo que este scheduler manda não é o que o app enxerga: confira INTERNAL_SECRET/INTERNAL_CRON_SECRET no .env e rode docker compose up -d --force-recreate app scheduler" >&2\n' \
+    "$quando" "$atraso" "$timeout" "$AUTH_FILE" "$APP_ORIGIN" "$rota" "$rota" >> "$DESTINO"
+  atraso=$((atraso + 1))
 done
 
 exec crond -f -l 2
