@@ -16,6 +16,7 @@ export function useConversationNotes(conversationId: string | null) {
   const query = useQuery({
     queryKey,
     enabled: !!conversationId && podeConsultar,
+    refetchInterval: 120_000,
     queryFn: async ({ signal }) => {
       try {
         return await apiClient.get<{ data: Note[] }>(
@@ -44,7 +45,7 @@ export function useConversationNotes(conversationId: string | null) {
         }
       : undefined,
     onChange,
-    enabled: !!conversationId && podeConsultar,
+    enabled: false,
   });
 
   return query.data ?? [];

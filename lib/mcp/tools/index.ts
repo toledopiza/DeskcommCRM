@@ -19,6 +19,7 @@ import {
   crmCloseConversation,
   crmReopenConversation,
 } from "./comandos-de-conversa";
+import { crmCreateContact, crmAddLeadNote } from "./fathom";
 import {
   crmListConversations,
   crmCountConversations,
@@ -142,6 +143,8 @@ export const allTools: ReadonlyArray<McpToolDefinition> = [
   crmFindFreeSlots,
   crmListAppointments,
   crmSearchContacts,
+  crmCreateContact,
+  crmAddLeadNote,
   crmGetContact,
   crmProposeContactField,
   crmUpdateContact,

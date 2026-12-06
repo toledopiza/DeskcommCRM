@@ -314,7 +314,8 @@ export function useConversationsRealtime(
         }
       : undefined,
     onChange,
-    enabled: !!orgId,
+    // A lista acompanha a cadência de 120 s, sem eventos por mensagem recebida.
+    enabled: false,
   });
 
   /**
@@ -344,6 +345,8 @@ export function useConversationsRealtime(
       return `${conversas.length}:${maior}`;
     },
     ultimaEntrega,
+    intervaloMs: 120_000,
+    detectarPerdas: false,
     enabled: !!orgId,
   });
 

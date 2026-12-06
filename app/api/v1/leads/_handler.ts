@@ -758,6 +758,7 @@ export async function createLeadHandler(
     manterForaDaLista?: boolean;
     /** O clone usa a mesma linha preparada aqui, na transação da transferência. */
     persistir?: PersistirCriacaoDeLead;
+    emitAutomationEvent?: boolean;
   } = {},
 ): Promise<Record<string, unknown>> {
   // Validate stage belongs to pipeline within active org.
@@ -1077,7 +1078,7 @@ export async function createLeadHandler(
   }
 
   const a = actorAuditPayload(ctx.actor);
-  await createAdminClient()
+  if (opcoes.emitAutomationEvent !== false) await createAdminClient()
     .rpc("emit_event", {
       p_event_type: "lead.created",
       p_entity_kind: "crm_lead",
@@ -1626,6 +1627,9 @@ export interface MoveLeadAdminInput {
    * exigir ou não é `lib/leads/motivo-da-perda.ts`, o mesmo dos outros caminhos.
    */
   lost_reason?: string | null;
+  expected_stage_id?: string;
+  expected_updated_at?: string;
+  suppressAutomationEvent?: boolean;
   /**
    * O motivo do ganho, quando a etapa de destino fecha o negócio como ganho
    * (issue #1536) — espelho do `lost_reason`, mesma disciplina de escrita.
@@ -1658,6 +1662,13 @@ export async function moveLeadHandler(
       traduzir("Lead não encontrado.", ctx.idioma ?? "pt-BR"),
     );
   }
+  if (
+    (input.expected_stage_id !== undefined && input.expected_stage_id !== lead.stage_id) ||
+    (input.expected_updated_at !== undefined && input.expected_updated_at !== lead.updated_at)
+  ) {
+    throw new ApiError(409, "lead_stage_changed_concurrent", undefined, ctx.requestId,
+      traduzir("Lead foi modificado concorrentemente.", ctx.idioma ?? "pt-BR"));
+  }
   // Mover negócio de pessoal é escrita para fora da operação (spec 21, etapa 12).
   await recusaPessoalNaEscrita(supabase, ctx, (lead as { contact_id?: string | null }).contact_id);
 
@@ -1686,6 +1697,13 @@ export async function moveLeadHandler(
       ctx.requestId,
       traduzir(RECUSA_DE_TROCA_DE_FUNIL, ctx.idioma ?? "pt-BR"),
     );
+  }
+
+  // Suppressed Fathom stage writes must not change status: the database trigger
+  // emits lead.won/lost/reopened independently of lead.stage_changed.
+  if (input.suppressAutomationEvent && (stage.is_won || stage.is_lost || lead.status !== "open")) {
+    throw new ApiError(409, "fathom_terminal_stage_move_disabled", undefined, ctx.requestId,
+      traduzir("Movimento de etapa final exige revisão humana.", ctx.idioma ?? "pt-BR"));
   }
 
   // ── RETOMAR COMO NOVO NEGÓCIO (issue #1538) ────────────────────────────────
@@ -1836,7 +1854,8 @@ export async function moveLeadHandler(
           : {}),
       })
       .eq("id", leadId)
-      .eq("updated_at", lead.updated_at)
+      .eq("updated_at", input.expected_updated_at ?? lead.updated_at)
+      .eq("stage_id", input.expected_stage_id ?? lead.stage_id)
       .select("*"),
     ctx.actor,
   ).maybeSingle();
@@ -1906,7 +1925,7 @@ export async function moveLeadHandler(
   }
 
   const a = actorAuditPayload(ctx.actor);
-  await createAdminClient()
+  if (!input.suppressAutomationEvent) await createAdminClient()
     .rpc("emit_event", {
       p_event_type: "lead.stage_changed",
       p_entity_kind: "crm_lead",

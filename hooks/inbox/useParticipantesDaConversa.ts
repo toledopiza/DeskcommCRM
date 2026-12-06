@@ -64,7 +64,7 @@ export function useParticipantesDaConversa(conversationId: string, enabled = tru
       event: "UPDATE", schema: "public", table: "conversations", filter: `id=eq.${conversationId}`,
     } : undefined,
     onChange,
-    enabled: enabled && podeConsultar && !!conversationId,
+    enabled: false,
   });
   return useQuery({
     queryKey: chaveDosParticipantes(conversationId),
@@ -73,6 +73,7 @@ export function useParticipantesDaConversa(conversationId: string, enabled = tru
         `/api/v1/conversations/${conversationId}/participants`,
       ),
     enabled: enabled && podeConsultar && conversationId.length > 0,
+    refetchInterval: 120_000,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
     select: (res) => res.data.participantes,

@@ -121,6 +121,18 @@ const VALOR_RECORRENTE =
   "mensalidade × 100, separada do valor único (setup NUNCA entra aqui): R$ 500/mês → 50000.";
 
 /** Os três campos que o agente pode escrever — e que a leitura devolve. */
+export function suppressFathomAutomationEvents(
+  source: string | undefined,
+  requested: boolean | undefined,
+  actor: McpContext["actor"],
+): boolean {
+  if (!requested) return false;
+  if (source !== "fathom" || actor.type !== "api_token") {
+    throw new Error("automation_suppression_requires_fathom_api_token");
+  }
+  return true;
+}
+
 const RECORRENCIA = {
   recurring_value_cents: z.number().int().nonnegative().optional().describe(VALOR_RECORRENTE),
   recurring_period: z
@@ -410,6 +422,7 @@ const createInputShape = {
     .optional(),
   tags: z.array(z.string()).optional(),
   source: z.string().optional(),
+  suppress_automations: z.boolean().optional(),
   /**
    * O item do banco externo que o cliente escolheu (Spec 25, R5a): `<receita>:<id>`,
    * montado do resultado de `crm_consultar_receita`. Fica no negócio para o humano
@@ -448,6 +461,9 @@ export const crmCreateLead: McpToolDefinition<typeof createInputShape> = {
   requiresRole: "agent",
   requiresScope: "mcp:write",
   handler: async (input, ctx) => {
+    const suppressAutomationEvent = suppressFathomAutomationEvents(
+      input.source, input.suppress_automations, ctx.actor,
+    );
     // Spec 25 (R5c) — funil e etapa podem faltar quando o agente passa só a
     // referência de um item: o sistema os acha na receita. No turno do agente o
     // wrapper (`lib/ai/runtime/tools.ts`) já completou ANTES do escopo de funil;
@@ -570,6 +586,7 @@ export const crmCreateLead: McpToolDefinition<typeof createInputShape> = {
           ? { source_metadata: { [CHAVE_DA_REFERENCIA]: input.referencia_externa } }
           : {}),
       },
+      { emitAutomationEvent: !suppressAutomationEvent },
     );
     return {
       lead: await recortarUmParaOTurno(ctx, lead),
@@ -727,6 +744,10 @@ const moveInputShape = {
    * morrendo no zod daria uma mensagem diferente da recusa de negócio.
    */
   lost_reason: z.string().max(500).optional(),
+  expected_stage_id: z.string().uuid().optional(),
+  expected_updated_at: z.string().datetime({ offset: true }).optional(),
+  source: z.literal("fathom").optional(),
+  suppress_automations: z.boolean().optional(),
 };
 
 export const crmMoveLeadStage: McpToolDefinition<typeof moveInputShape> = {
@@ -746,6 +767,9 @@ export const crmMoveLeadStage: McpToolDefinition<typeof moveInputShape> = {
   requiresRole: "agent",
   requiresScope: "mcp:write",
   handler: async (input, ctx) => {
+    const suppressAutomationEvent = suppressFathomAutomationEvents(
+      input.source, input.suppress_automations, ctx.actor,
+    );
     const lead = await moveLeadHandler(
       ctx.supabase,
       {
@@ -760,6 +784,9 @@ export const crmMoveLeadStage: McpToolDefinition<typeof moveInputShape> = {
         reason: input.reason,
         won_reason: input.won_reason,
         lost_reason: input.lost_reason,
+        expected_stage_id: input.expected_stage_id,
+        expected_updated_at: input.expected_updated_at,
+        suppressAutomationEvent,
       },
     );
     return { lead: await recortarUmParaOTurno(ctx, lead) };

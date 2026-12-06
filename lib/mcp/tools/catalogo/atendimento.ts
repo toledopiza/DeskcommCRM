@@ -14,6 +14,24 @@
 import { declararTools } from "./tipos";
 
 export const TOOLS_ATENDIMENTO = declararTools([
+  {
+    name: "crm_create_contact",
+    category: "write",
+    rotulo: "Importar contato Fathom",
+    explicacao: "Cria contato de reunião sem abrir conversa ou iniciar automação.",
+    oQueToca: "Cadastro de clientes",
+    risco: "atencao",
+    pacotes: ["organizar"],
+  },
+  {
+    name: "crm_add_lead_note",
+    category: "write",
+    rotulo: "Anexar resumo Fathom",
+    explicacao: "Registra anotação idempotente no histórico da oportunidade.",
+    oQueToca: "Funil de vendas",
+    risco: "atencao",
+    pacotes: ["organizar"],
+  },
   // ── `risco` DESTAS DUAS REAVALIADO (#2158) ────────────────────────────────
   //
   // Medido contra a convenção que JÁ EXISTE, em `RISCOS`

@@ -60,6 +60,8 @@ interface Opts<T> {
   ultimaEntrega: RefObject<number | null>;
   /** De quanto em quanto tempo conferir. */
   intervaloMs?: number;
+  /** Desligado quando a tela escolhe consultas periódicas sem canal de eventos. */
+  detectarPerdas?: boolean;
   enabled?: boolean;
 }
 
@@ -77,6 +79,7 @@ export function useRefetchDeSeguranca<T>({
   assinatura,
   ultimaEntrega,
   intervaloMs = 45_000,
+  detectarPerdas = true,
   enabled = true,
 }: Opts<T>): RefetchDeSeguranca {
   const qc = useQueryClient();
@@ -169,7 +172,7 @@ export function useRefetchDeSeguranca<T>({
       const entrega = ultimaEntrega.current;
       const canalTrouxe =
         entrega !== null && (prev.ultimaVerificacao === null || entrega > prev.ultimaVerificacao);
-      const perdeu = mudou && !canalTrouxe;
+      const perdeu = detectarPerdas && mudou && !canalTrouxe;
       return {
         divergencias: perdeu ? prev.divergencias + 1 : prev.divergencias,
         ultimaDivergencia: perdeu ? Date.now() : prev.ultimaDivergencia,
@@ -178,7 +181,7 @@ export function useRefetchDeSeguranca<T>({
     });
     // `ultimaEntrega` é ref (identidade estável): entra na lista por higiene,
     // sem recriar o callback nem reiniciar o intervalo.
-  }, [qc, queryKey, ultimaEntrega]);
+  }, [qc, queryKey, ultimaEntrega, detectarPerdas]);
 
   useEffect(() => {
     if (!enabled) return;

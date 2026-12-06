@@ -17,14 +17,14 @@ export interface RetentionData {
 
 /**
  * Vetos recentes da cadeia before_send para a conversa aberta (F2-i). Polling
- * leve: um veto acontece no worker, fora do realtime de mensagens — 30s é
- * suficiente pra "operação visível" sem custo de canal dedicado.
+ * leve: um veto acontece no worker, fora do realtime de mensagens — a consulta
+ * a cada dois minutos evita manter chamadas frequentes mesmo sem aviso.
  */
 export function useRetention(conversationId: string | null) {
   return useQuery({
     queryKey: ["conversation-retention", conversationId],
     enabled: !!conversationId,
-    refetchInterval: 30_000,
+    refetchInterval: 120_000,
     queryFn: () =>
       apiClient
         .get<{ data: RetentionData }>(`/api/v1/conversations/${conversationId}/retention`)

@@ -16,6 +16,7 @@ import { enviarTextoFixoPendente } from "@/lib/followup/enviar-texto-fixo";
 import type { EnrollmentRow } from "@/lib/followup/node-handlers";
 import { createSupabaseSilenceSweepDb, runSilenceSweep } from "@/lib/followup/silence-sweep";
 import { logger } from "@/lib/logger";
+import { recursoTemTrabalho } from "@/lib/cron/piso-ocioso";
 import { STATUS_OPERANTE, ehOperante, statusDaOrgEmbutida } from "@/lib/organizacao/operante";
 import { runRoutingWorker } from "@/lib/routing/worker";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -169,7 +170,7 @@ export async function executarTickDoRelogio(): Promise<{
       });
     }
     try {
-      const expirados = await encerrarRoteirosVencidos(admin);
+      const expirados = (await recursoTemTrabalho("roteiro_expiravel")) ? await encerrarRoteirosVencidos(admin) : 0;
       if (expirados > 0) {
         mexeu = true;
         logger.info("[relogio] roteiros de atendimento encerrados por prazo", { expirados });

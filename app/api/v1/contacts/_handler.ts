@@ -686,7 +686,9 @@ export interface CreateContactOptions {
    * do negócio. A prospecção declara `prospeccao`, porque abre a conversa no
    * canal da campanha por conta própria.
    */
-  porta?: Extract<PortaDaCriacao, "manual" | "prospeccao">;
+  porta?: Extract<PortaDaCriacao, "manual" | "prospeccao" | "integracao">;
+  contactId?: string;
+  emitCreatedEvent?: boolean;
 }
 
 export async function createContactHandler(
@@ -718,6 +720,7 @@ export async function createContactHandler(
 
   const a = actorAuditPayload(ctx.actor);
   const insertRow: Record<string, unknown> = {
+    ...(opcoes.contactId ? { id: opcoes.contactId } : {}),
     organization_id: ctx.organization_id,
     created_by_user_id: ctx.actor.type === "user" ? ctx.actor.id : null,
     name: input.name ?? null,
@@ -825,23 +828,25 @@ export async function createContactHandler(
     });
   }
 
-  await supabase
-    .rpc("emit_event", {
-      p_event_type: "contact.created",
-      p_entity_kind: "contact",
-      p_entity_id: contact.id,
-      p_payload: {
-        source: contact.source,
-        has_email: !!contact.email,
-        has_phone: !!contact.phone_number,
-        has_cpf: contact.cpf_available,
-      },
-      p_metadata: { request_id: ctx.requestId, ...a.metadataActor },
-      p_organization_id: contact.organization_id,
-    })
-    .then(({ error }) => {
-      if (error) console.error("[contacts.create] emit_event failed", error.message);
-    });
+  if (opcoes.emitCreatedEvent !== false) {
+    await supabase
+      .rpc("emit_event", {
+        p_event_type: "contact.created",
+        p_entity_kind: "contact",
+        p_entity_id: contact.id,
+        p_payload: {
+          source: contact.source,
+          has_email: !!contact.email,
+          has_phone: !!contact.phone_number,
+          has_cpf: contact.cpf_available,
+        },
+        p_metadata: { request_id: ctx.requestId, ...a.metadataActor },
+        p_organization_id: contact.organization_id,
+      })
+      .then(({ error }) => {
+        if (error) console.error("[contacts.create] emit_event failed", error.message);
+      });
+  }
 
   await audit({
     action: "contact.created",

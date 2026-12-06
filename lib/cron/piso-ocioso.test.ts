@@ -12,7 +12,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CANAIS_QUE_RESPONDEM_ANTES } from "@/lib/channels/capabilities";
 
@@ -221,5 +221,71 @@ describe("portão do piso ocioso", () => {
       expect(semEspaco(claim)).toContain(condicao);
       expect(semEspaco(sinal)).toContain(condicao);
     }
+  });
+});
+
+
+describe("retrato que chega depois do teto de espera", () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(0); });
+  afterEach(() => { esquecerRetrato(); vi.useRealTimers(); });
+
+  function lenta() {
+    let concluir!: (v: { rows: unknown[]; rowCount: number }) => void;
+    const query = vi.fn(() => new Promise<{ rows: unknown[]; rowCount: number }>((r) => { concluir = r; }));
+    return { query, db: { query } as unknown as BancoDoPortao, concluir: (linha: Record<string, unknown>) => concluir({ rows: [linha], rowCount: 1 }) };
+  }
+
+  it("o teto abre a chamada atual, mas o resultado tardio válido fecha as próximas sem nova consulta", async () => {
+    const db = lenta();
+    const primeira = recursoTemTrabalho("followup", Date.now(), db.db);
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect(await primeira).toBe(true);
+    expect(await recursoTemTrabalho("followup", Date.now(), db.db)).toBe(true);
+    db.concluir({ followup: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await recursoTemTrabalho("followup", Date.now(), db.db)).toBe(false);
+    expect(db.query).toHaveBeenCalledOnce();
+  });
+
+  it("invalidação durante a consulta impede o resultado antigo de substituir o novo", async () => {
+    const db = lenta();
+    const primeira = recursoTemTrabalho("followup", Date.now(), db.db);
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect(await primeira).toBe(true);
+    invalidarRetrato();
+    const nova = banco({ followup: true });
+    expect(await recursoTemTrabalho("followup", Date.now(), nova.portao)).toBe(true);
+    db.concluir({ followup: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await recursoTemTrabalho("followup", Date.now(), nova.portao)).toBe(true);
+    expect(nova.query).toHaveBeenCalledOnce();
+  });
+
+  it("não começa outra consulta enquanto a física está em voo e não renova resultado já vencido", async () => {
+    const db = lenta();
+    const primeira = recursoTemTrabalho("followup", Date.now(), db.db);
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect(await primeira).toBe(true);
+    await vi.advanceTimersByTimeAsync(TTL_DO_RETRATO_MS);
+    const aindaEmVoo = recursoTemTrabalho("followup", Date.now(), db.db);
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect(await aindaEmVoo).toBe(true);
+    expect(db.query).toHaveBeenCalledOnce();
+    db.concluir({ followup: false });
+    await vi.advanceTimersByTimeAsync(0);
+    const nova = banco({ followup: true });
+    expect(await recursoTemTrabalho("followup", Date.now(), nova.portao)).toBe(true);
+    expect(nova.query).toHaveBeenCalledOnce();
+  });
+
+  it("três consumidores compartilham a leitura lenta e aproveitam sua conclusão", async () => {
+    const db = lenta();
+    const pendentes = (["followup", "campanhas", "historico"] as const).map((r) => recursoTemTrabalho(r, Date.now(), db.db));
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect(await Promise.all(pendentes)).toEqual([true, true, true]);
+    db.concluir({ followup: false, campanhas: false, historico: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await recursoTemTrabalho("historico", Date.now(), db.db)).toBe(false);
+    expect(db.query).toHaveBeenCalledOnce();
   });
 });

@@ -22,7 +22,7 @@ import { z } from "zod";
 import { etiquetasParaGravar } from "@/lib/leads/etiquetas-do-patch";
 import { updateLeadSchema } from "@/lib/schemas/leads";
 
-import { crmMoveLeadStage, crmUpdateLead } from "./leads";
+import { crmMoveLeadStage, crmUpdateLead, suppressFathomAutomationEvents } from "./leads";
 
 /** O mesmo caminho do handler: tira `lead_id`, entrega o resto ao schema. */
 function comoOHandlerFaz(entrada: Record<string, unknown>) {
@@ -183,5 +183,39 @@ describe("crm_move_lead_stage — motivo da perda (#917)", () => {
       lost_reason: "",
     });
     expect(r.success).toBe(true);
+  });
+});
+
+describe("crm_move_lead_stage — expected state", () => {
+  it("accepts optional expected stage and version preconditions", () => {
+    const parsed = z.object(crmMoveLeadStage.inputSchema).parse({
+      lead_id: LEAD_ID,
+      to_stage_id: LEAD_ID,
+      expected_stage_id: LEAD_ID,
+      expected_updated_at: "2026-11-12T12:00:00.000Z",
+      source: "fathom",
+      suppress_automations: true,
+    });
+    expect(parsed.expected_stage_id).toBe(LEAD_ID);
+    expect(parsed.expected_updated_at).toBe("2026-11-12T12:00:00.000Z");
+    expect(parsed.suppress_automations).toBe(true);
+  });
+
+  it("rejects malformed expected version", () => {
+    expect(z.object(crmMoveLeadStage.inputSchema).safeParse({
+      lead_id: LEAD_ID, to_stage_id: LEAD_ID, expected_updated_at: "stale",
+    }).success).toBe(false);
+  });
+});
+
+describe("Fathom automation event suppression", () => {
+  it("suppresses only explicit Fathom MCP API-token writes", () => {
+    expect(suppressFathomAutomationEvents("fathom", true, { type: "api_token", id: "token" })).toBe(true);
+    expect(suppressFathomAutomationEvents("fathom", undefined, { type: "api_token", id: "token" })).toBe(false);
+    expect(suppressFathomAutomationEvents("manual", false, { type: "user", id: "user" })).toBe(false);
+    expect(() => suppressFathomAutomationEvents("fathom", true, { type: "user", id: "user" }))
+      .toThrow("automation_suppression_requires_fathom_api_token");
+    expect(() => suppressFathomAutomationEvents("manual", true, { type: "api_token", id: "token" }))
+      .toThrow("automation_suppression_requires_fathom_api_token");
   });
 });

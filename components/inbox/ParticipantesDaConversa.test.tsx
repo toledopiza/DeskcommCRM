@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -36,8 +36,8 @@ const estado = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/realtime/useRealtimeChannel", () => ({
-  useRealtimeChannel: (opts: { name: string; onChange: () => void }) => {
-    estado.canais.set(opts.name, opts.onChange);
+  useRealtimeChannel: (opts: { name: string; onChange: () => void; enabled?: boolean }) => {
+    if (opts.enabled !== false) estado.canais.set(opts.name, opts.onChange);
     return { status: "subscribed", ultimaEntrega: { current: null } };
   },
 }));
@@ -120,13 +120,18 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("ParticipantesDaConversa — a lista no cabeçalho", () => {
-  it("uma mudança em outra aba recarrega os avatares sem reabrir a conversa", async () => {
+  it("uma mudança em outra aba aparece na consulta de dois minutos, sem canal", async () => {
+    vi.useFakeTimers();
+    try {
     estado.participantes = [participar("u2")];
     renderTela();
-    await screen.findByTestId("participante-u2");
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(screen.getByTestId("participante-u2")).toBeInTheDocument();
     estado.participantes = [participar("u2"), participar("u3")];
-    estado.canais.get("participantes-da-conversa-conv-1")!();
-    expect(await screen.findByTestId("participante-u3")).toBeInTheDocument();
+    expect(estado.canais.size).toBe(0);
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(screen.getByTestId("participante-u3")).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
   });
   it("mostra quem participa, com o nome cruzado pelo diretório da organização", async () => {
     estado.participantes = [participar("u2"), participar("u3")];

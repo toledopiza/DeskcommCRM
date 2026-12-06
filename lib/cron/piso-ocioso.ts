@@ -94,6 +94,8 @@ export const RECURSOS_DO_CRON = [
   "roteamento",
   "catalogo_do_feed",
   "cadencias",
+  "confirmacao_agenda",
+  "roteiro_expiravel",
 ] as const;
 export type RecursoDoCron = (typeof RECURSOS_DO_CRON)[number];
 
@@ -109,7 +111,7 @@ export const TTL_DO_RETRATO_MS = 30_000;
 /**
  * Teto da consulta do retrato. Um banco que aceita conexão e não responde não
  * pode segurar um cron de minuto a minuto: passado o teto, vale a regra de falha
- * (roda) e o resultado fica em cache como qualquer outro.
+ * (roda). A consulta continua compartilhada e pode recuperar o cache antes do TTL.
  */
 const TETO_DA_LEITURA_MS = 2_000;
 
@@ -357,7 +359,16 @@ select
   exists (
     select 1 from modulos_instalados
      where modulo = 'cadencias' and estado = 'ativo'
-  ) as cadencias
+  ) as cadencias,
+  exists (
+    select 1 from calendar_appointments
+     where status in ('pending', 'confirmed')
+       and ends_at <= now()
+       and (confirmation_next_at is null or confirmation_next_at <= now())
+  ) as confirmacao_agenda,
+  exists (
+    select 1 from followup_enrollments where status = 'coletando'
+  ) as roteiro_expiravel
 `;
 
 type Retrato = { emUso: Record<RecursoDoCron, boolean>; ate: number };
@@ -371,6 +382,7 @@ let retrato: Retrato | null = null;
  * janela, não uma por rota.
  */
 let carregando: Promise<Record<RecursoDoCron, boolean>> | null = null;
+let aguardando: Promise<Record<RecursoDoCron, boolean>> | null = null;
 /**
  * Conta as invalidações. A leitura que já estava em voo quando alguém
  * invalidou NÃO pode gravar o retrato de antes do evento — seria devolver 30 s
@@ -407,10 +419,7 @@ function comTeto<T>(promessa: Promise<T>, ms: number): Promise<T> {
 async function lerRetrato(db?: BancoDoPortao): Promise<Record<RecursoDoCron, boolean>> {
   try {
     const banco = db ?? getRequestPool();
-    const { rows } = await comTeto(
-      Promise.resolve(banco.query(SQL_DO_RETRATO, [[...CANAIS_QUE_RESPONDEM_ANTES]])) as Promise<{ rows: unknown[] }>,
-      TETO_DA_LEITURA_MS,
-    );
+    const { rows } = await banco.query(SQL_DO_RETRATO, [[...CANAIS_QUE_RESPONDEM_ANTES]]);
     return retratoCompleto(rows[0] as Record<string, unknown> | undefined);
   } catch (erro) {
     // Falha fechada ao contrário: "não sei" vira "tem trabalho" e a rota segue.
@@ -434,14 +443,28 @@ export async function recursoTemTrabalho(
   db?: BancoDoPortao,
 ): Promise<boolean> {
   if (retrato !== null && retrato.ate > agora) return retrato.emUso[recurso];
-  const minhaGeracao = geracao;
-  carregando ??= lerRetrato(db);
-  const emUso = await carregando;
-  // Só grava se ninguém invalidou no meio do caminho (ver `geracao`).
-  if (geracao === minhaGeracao) {
-    carregando = null;
-    retrato = { emUso, ate: agora + TTL_DO_RETRATO_MS };
+  if (carregando === null) {
+    const minhaGeracao = geracao;
+    const inicio = Date.now();
+    const ate = agora + TTL_DO_RETRATO_MS;
+    const leitura = lerRetrato(db);
+    carregando = leitura;
+    // O teto limita a espera, não a consulta: a conclusão ainda válida recupera o cache.
+    void leitura.then((emUso) => {
+      if (geracao !== minhaGeracao || carregando !== leitura) return;
+      carregando = null;
+      aguardando = null;
+      if (Date.now() - inicio < TTL_DO_RETRATO_MS) retrato = { emUso, ate };
+    });
+    aguardando = comTeto(leitura, TETO_DA_LEITURA_MS).catch((erro: unknown) => {
+      logger.warn("piso ocioso do cron: leitura do retrato falhou — as rotas seguem o caminho normal", {
+        detalhe: erro instanceof Error ? erro.message : String(erro),
+      });
+      if (geracao === minhaGeracao && carregando === leitura) retrato = { emUso: TUDO_EM_USO, ate };
+      return TUDO_EM_USO;
+    });
   }
+  const emUso = await aguardando!;
   return emUso[recurso];
 }
 
@@ -468,6 +491,7 @@ export async function recursoOcioso(
 export function invalidarRetrato(): void {
   retrato = null;
   carregando = null;
+  aguardando = null;
   geracao += 1;
 }
 
@@ -485,6 +509,6 @@ export function semearRetrato(
   emUso: Record<RecursoDoCron, boolean>,
   ate: number = Date.now() + TTL_DO_RETRATO_MS,
 ): void {
+  invalidarRetrato();
   retrato = { emUso, ate };
-  carregando = null;
 }

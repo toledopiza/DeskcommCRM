@@ -82,15 +82,13 @@ async function handle(req: NextRequest): Promise<Response> {
   // Não é o `if (await recursoOcioso(...)) return` das outras rotas: cada sinal
   // desliga só a SUA etapa, e o resto da batida segue.
   //
-  // O que NÃO é gated aqui, de propósito: a varredura de confirmação de
-  // presença (RPC, mutação de agenda) e `encerrarRoteirosVencidos` (RPC, muda
-  // estado de roteiro). As duas MUTAM mesmo sem nada vencido no follow-up, não
-  // estavam na medição da issue e ficam fora — rodada que fecha roteiro vencido
-  // é efeito, não consulta vazia.
-  const [followupLigado, silencioLigado, filaLigada] = await Promise.all([
+  // Agenda e roteiro têm sinais próprios: não compartilham os estados do follow-up.
+  const [followupLigado, silencioLigado, filaLigada, confirmacaoLigada, roteiroLigado] = await Promise.all([
     recursoTemTrabalho("followup"),
     recursoTemTrabalho("followup_silencio"),
     recursoTemTrabalho("fila_followup"),
+    recursoTemTrabalho("confirmacao_agenda"),
+    recursoTemTrabalho("roteiro_expiravel"),
   ]);
 
   // A varredura de confirmação de presença pega carona neste cron, mas é OUTRO
@@ -98,7 +96,9 @@ async function handle(req: NextRequest): Promise<Response> {
   // follow-up de todas as orgs parava junto com a agenda. Agora a falha fica
   // isolada aqui (log + Sentry + trilha) e volta na resposta em
   // `confirmation_sweep`, sem esconder — mas sem derrubar o tick.
-  const confirmationSweep = await varrerConfirmacoesDePresenca(admin, requestId);
+  const confirmationSweep: ResultadoDaVarreduraDeConfirmacao = confirmacaoLigada
+    ? await varrerConfirmacoesDePresenca(admin, requestId)
+    : { ok: true, avisos: 0 };
 
   // Tick que não chegou a rodar é indistinguível, na resposta, de um tick sem
   // nada vencido — a não ser pelo `recursos` no fim do corpo, que diz por quê.
@@ -198,7 +198,7 @@ async function handle(req: NextRequest): Promise<Response> {
   // Roteiro de atendimento com o prazo vencido (0397). Audita só quando houve
   // efeito — rodada que não encerrou nada não é mutação.
   try {
-    const expirados = await encerrarRoteirosVencidos(admin);
+    const expirados = roteiroLigado ? await encerrarRoteirosVencidos(admin) : 0;
     if (expirados > 0) {
       void audit({
         action: "followup.roteiros_expirados",

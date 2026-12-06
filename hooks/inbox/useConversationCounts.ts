@@ -100,7 +100,7 @@ export interface FiltrosDaContagem {
  * 30 s é a cadência que a tela já tinha. O que mudou (#4325) é o que acontece
  * quando ninguém está olhando: nada.
  */
-export const INTERVALO_DAS_CONTAGENS_MS = 30_000;
+export const INTERVALO_DAS_CONTAGENS_MS = 120_000;
 
 /**
  * "A aba do navegador está à vista?" — como ESTADO, não como leitura solta.

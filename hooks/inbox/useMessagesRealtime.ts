@@ -149,7 +149,8 @@ export function useMessagesRealtime(
         }
       : undefined,
     onChange,
-    enabled: !!conversationId,
+    // Nesta instalação, mensagens chegam pela consulta de 120 s, sem assinatura.
+    enabled: false,
   });
 
   /**
@@ -172,6 +173,8 @@ export function useMessagesRealtime(
       return `${msgs.length}:${msgs[msgs.length - 1]?.id ?? ""}`;
     },
     ultimaEntrega,
+    intervaloMs: 120_000,
+    detectarPerdas: false,
     enabled: !!conversationId,
   });
 

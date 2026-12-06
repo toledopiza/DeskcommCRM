@@ -36,6 +36,8 @@ afterAll(() => pool.end());
 beforeEach(() => esquecerRetrato());
 
 const FILAS: RecursoDoCron[] = [
+  "confirmacao_agenda",
+  "roteiro_expiravel",
   "fila_de_soneca",
   "mensagem_presa",
   "ligacao_presa",
@@ -237,5 +239,42 @@ describe("retrato do piso ocioso contra o baseline", () => {
       await pool.query("delete from mcp_oauth_pedidos where id = $1", [id]);
     }
     expect(await leitura("mcp_a_revogar")).toBe(false);
+  });
+});
+
+describe("candidatos independentes da agenda e do roteiro", () => {
+  it.each(["pending", "confirmed"] as const)("agenda %s pode acordar a confirmação; futura, adiada ou concluída não", async (status) => {
+    const id = randomUUID();
+    await semFk(
+      "insert into calendar_appointments(id,organization_id,title,starts_at,ends_at,time_zone,status) values($1,$2,'Teste',now()+interval '1 day',now()+interval '25 hours','America/Sao_Paulo',$3)",
+      [id, randomUUID(), status],
+    );
+    try {
+      expect(await leitura("confirmacao_agenda")).toBe(false);
+      await semFk("update calendar_appointments set starts_at=now()-interval '2 hours',ends_at=now()-interval '1 hour' where id=$1", [id]);
+      expect(await leitura("confirmacao_agenda")).toBe(true);
+      await semFk("update calendar_appointments set confirmation_next_at=now()+interval '1 hour' where id=$1", [id]);
+      expect(await leitura("confirmacao_agenda")).toBe(false);
+      await semFk("update calendar_appointments set confirmation_next_at=null,status='completed' where id=$1", [id]);
+      expect(await leitura("confirmacao_agenda")).toBe(false);
+    } finally {
+      await semFk("delete from calendar_appointments where id=$1", [id]);
+    }
+  });
+
+  it("coletando mantém a expiração acordada mesmo com follow-up normal vazio", async () => {
+    const id = randomUUID();
+    await semFk(
+      "insert into followup_enrollments(id,organization_id,pointer_id,version_id,contact_id,current_node_id,status) values($1,$2,$3,$4,$5,'pergunta','coletando')",
+      [id, randomUUID(), randomUUID(), randomUUID(), randomUUID()],
+    );
+    try {
+      expect(await leitura("roteiro_expiravel")).toBe(true);
+      expect(await leitura("followup")).toBe(false);
+      await semFk("update followup_enrollments set status='completed' where id=$1", [id]);
+      expect(await leitura("roteiro_expiravel")).toBe(false);
+    } finally {
+      await semFk("delete from followup_enrollments where id=$1", [id]);
+    }
   });
 });

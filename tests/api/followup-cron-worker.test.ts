@@ -13,7 +13,7 @@ import { audit } from "@/lib/audit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runFollowupTick, createSupabaseAdminClient } from "@/lib/followup/engine";
 import { enviarTextoFixoPendente } from "@/lib/followup/enviar-texto-fixo";
-import { esquecerRetrato } from "@/lib/cron/piso-ocioso";
+import { esquecerRetrato, semearRetrato, RECURSOS_DO_CRON, type RecursoDoCron } from "@/lib/cron/piso-ocioso";
 
 vi.mock("@/lib/env", () => ({ env: { INTERNAL_SECRET: "dev-secret", INTERNAL_CRON_SECRET: "" } }));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
@@ -204,5 +204,36 @@ describe("GET/POST /api/v1/cron/followup-flow-worker", () => {
     expect(vi.mocked(audit)).toHaveBeenCalledWith(
       expect.objectContaining({ action: "agenda.confirmation_sweep_run", metadata: { avisos: 2 } }),
     );
+  });
+});
+
+
+describe("varreduras sem candidatos", () => {
+  const vazio = () => Object.fromEntries(RECURSOS_DO_CRON.map((r) => [r, false])) as Record<RecursoDoCron, boolean>;
+
+  it("sem agenda nem roteiro não chama RPC, motor ou envio", async () => {
+    semearRetrato(vazio());
+    const rpc = vi.fn(async () => ({ data: 0, error: null }));
+    vi.mocked(createAdminClient).mockReturnValueOnce({ from: vi.fn(), rpc } as never);
+    const { GET } = await import("@/app/api/v1/cron/followup-flow-worker/route");
+    const res = await GET(req({ authorization: "Bearer dev-secret" }));
+    expect(res.status).toBe(200);
+    expect(rpc).not.toHaveBeenCalled();
+    expect(runFollowupTick).not.toHaveBeenCalled();
+    expect(enviarTextoFixoPendente).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["confirmacao_agenda", "fn_appointment_confirmation_sweep"],
+    ["roteiro_expiravel", "fn_encerrar_roteiros_vencidos"],
+  ] as const)("candidato de %s mantém apenas a RPC correspondente", async (recurso, fn) => {
+    semearRetrato({ ...vazio(), [recurso]: true });
+    const rpc = vi.fn(async () => ({ data: 0, error: null }));
+    vi.mocked(createAdminClient).mockReturnValueOnce({ from: vi.fn(), rpc } as never);
+    const { GET } = await import("@/app/api/v1/cron/followup-flow-worker/route");
+    const res = await GET(req({ authorization: "Bearer dev-secret" }));
+    expect(res.status).toBe(200);
+    expect(rpc).toHaveBeenCalledOnce();
+    expect(rpc).toHaveBeenCalledWith(fn, expect.any(Object));
   });
 });

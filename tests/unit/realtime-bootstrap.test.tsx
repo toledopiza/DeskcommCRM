@@ -5,6 +5,12 @@ vi.mock("@/lib/supabase/browser",()=>({prepareRealtimeAuthentication:mock.prepar
 import { useRealtimeChannel } from "@/hooks/realtime/useRealtimeChannel";
 beforeEach(()=>{vi.clearAllMocks();mock.prepare.mockResolvedValue(undefined);const channel={on:vi.fn(),subscribe:mock.subscribe};channel.on.mockReturnValue(channel);mock.channel.mockReturnValue(channel);});
 afterEach(()=>vi.useRealTimers());
+it("canal desativado não busca token, assina nem tenta reconectar",async()=>{
+ vi.useFakeTimers();
+ const {result,unmount}=renderHook(()=>useRealtimeChannel({name:"inbox-por-consulta",onChange:()=>{},enabled:false}));
+ await act(async()=>{await vi.advanceTimersByTimeAsync(360_000);});
+ expect(result.current.status).toBe("closed");expect(mock.prepare).not.toHaveBeenCalled();expect(mock.channel).not.toHaveBeenCalled();expect(mock.subscribe).not.toHaveBeenCalled();unmount();
+});
 it("nenhum canal nasce antes de o token estar pronto",async()=>{
  let release!:()=>void;mock.prepare.mockReturnValue(new Promise<void>(r=>{release=r;}));
  const {unmount}=renderHook(()=>useRealtimeChannel({name:"org-B",onChange:()=>{}}));

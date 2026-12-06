@@ -30,7 +30,7 @@ export function chaveDosRascunhos(conversationId: string) {
 }
 
 /**
- * Os rascunhos assistidos de uma conversa, com o poll de 4s de sempre.
+ * Os rascunhos assistidos de uma conversa, consultados a cada dois minutos.
  *
  * O que este hook responde é a ÚNICA pergunta que a faixa faz: "há sugestão para
  * mostrar nesta conversa?". A resposta vem de `sugestaoParaMostrar`, a mesma
@@ -51,7 +51,7 @@ export function useRascunhoAssistido(conversationId: string, ativo = true) {
         `/api/v1/conversations/${conversationId}/draft-reply`,
       ),
     enabled: ativo,
-    refetchInterval: ativo ? 4000 : false,
+    refetchInterval: ativo ? 120_000 : false,
     retry: false,
   });
   return {
