@@ -2,7 +2,7 @@ name: Publicar hotfix isolado de comentários
 
 on:
   push:
-    branches: [codex/instagram-comments]
+    branches: [codex/instagram-comments-publish]
   workflow_dispatch: {}
 
 permissions:
