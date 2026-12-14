@@ -106,7 +106,7 @@ export async function ingerirComentarioInstagram(
     const url = new URL(p.post.permalink);
     if (
       url.protocol === "https:" &&
-      ["instagram.com", "www.instagram.com"].includes(url.hostname) &&
+      /^(?:www\.)?instagram\.com$/.test(url.hostname) &&
       !url.username &&
       !url.password
     ) {
