@@ -92,7 +92,7 @@ const canal = {
   updated_at: "2026-10-05T00:00:00Z",
 };
 
-type Assinatura = { _id: string; url: string; isActive: boolean };
+type Assinatura = { _id: string; url: string; isActive: boolean; events?: string[] };
 function provedor(
   assinaturas: Assinatura[],
   status: Record<string, number> = {},
@@ -110,6 +110,7 @@ function provedor(
       const alvo = assinaturas.find((w) => w._id === corpo.webhookId);
       if (alvo && corpo.url !== undefined) alvo.url = corpo.url;
       if (alvo && corpo.isActive !== undefined && !ignoraIsActive) alvo.isActive = corpo.isActive;
+      if (alvo && corpo.events !== undefined) alvo.events = corpo.events;
     }
     return new Response("{}", { status: 200 });
   });
@@ -126,6 +127,58 @@ const puts = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("fetch", h.fetch);
+});
+
+it("Instagram: ressync inclui comentários sem remover eventos existentes nem criar canal", async () => {
+  const eventos = ["message.received", "message.sent", "message.read", "custom.event"];
+  const assinatura = {
+    _id: "wh-1",
+    url: `${ORIGEM_ATUAL}${CAMINHO}`,
+    isActive: true,
+    events: eventos,
+  };
+  provedor([assinatura]);
+  const { db, updates } = fakeDb([
+    {
+      ...canal,
+      metadata: {
+        ...canal.metadata,
+        social_platform: "instagram",
+      },
+    },
+  ]);
+  expect(await ressincronizarAssinaturaSocial(db, ORG, CONTA, ORIGEM_ATUAL)).toEqual({
+    channel_id: "ch-1",
+    resynced: true,
+  });
+  expect(puts()[0]?.body.events).toEqual([...eventos, "comment.received"]);
+  expect(updates).toHaveLength(0);
+  expect(await ressincronizarAssinaturaSocial(db, ORG, CONTA, ORIGEM_ATUAL)).toEqual({
+    channel_id: "ch-1",
+    resynced: false,
+  });
+  expect(puts()).toHaveLength(1);
+});
+
+it("Instagram: provedor que ignora a inscrição em comentários não confirma sucesso", async () => {
+  provedor(
+    [
+      {
+        _id: "wh-1",
+        url: `${ORIGEM_ATUAL}${CAMINHO}`,
+        isActive: true,
+        events: ["message.received"],
+      },
+    ],
+    {},
+    { ignoraOCorpoDoPut: true },
+  );
+  const { db } = fakeDb([
+    { ...canal, metadata: { ...canal.metadata, social_platform: "instagram" } },
+  ]);
+  await expect(ressincronizarAssinaturaSocial(db, ORG, CONTA, ORIGEM_ATUAL)).rejects.toThrow(
+    "O provedor não confirmou o recebimento de comentários.",
+  );
 });
 
 it("origem antiga: regrava a URL com a atual e mantém o caminho, sem tocar o canal", async () => {

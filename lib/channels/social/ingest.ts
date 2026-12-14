@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseSocialMessage } from "./parser";
 import { ingestZernioInbound } from "../zernio/ingest";
+import { ingerirComentarioInstagram } from "./comentarios";
 /** Verify the account from the tenant-owned session before any message effects. */
 export async function ingestSocialInbound(
   db: SupabaseClient,
@@ -20,6 +21,20 @@ export async function ingestSocialInbound(
   if (!session) return { status: "ignored", reason: "canal_desconhecido" };
   const platform = (session.metadata as Record<string, unknown>)?.social_platform;
   if (typeof platform !== "string") throw new Error("social_platform_missing");
+  if (
+    platform === "instagram" &&
+    payload &&
+    typeof payload === "object" &&
+    (payload as Record<string, unknown>).event === "comment.received"
+  ) {
+    return ingerirComentarioInstagram(
+      db,
+      org,
+      sessionId,
+      session.zernio_account_id as string,
+      payload,
+    );
+  }
   const message = parseSocialMessage(payload, session.zernio_account_id as string, platform);
   if (!message) return { status: "ignored", reason: "evento_de_outra_conta_ou_sem_interesse" };
   return ingestZernioInbound(db, {
