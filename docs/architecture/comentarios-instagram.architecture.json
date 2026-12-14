@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Comentários do Instagram no histórico",
+    "subtitle": "Contexto público como nota interna, sem enviar mensagem ou abrir janela de DM",
+    "output": "comentarios-instagram.html",
+    "quality_profile": "standard"
+  },
+  "lanes": [
+    { "id": "operacao", "label": "Operação" },
+    { "id": "provedor", "label": "Provedor" },
+    { "id": "servidor", "label": "Servidor" },
+    { "id": "banco", "label": "Persistência" }
+  ],
+  "mainPath": ["config", "event", "webhook", "ingest", "note", "inbox"],
+  "nodes": [
+    {
+      "id": "config",
+      "lane": "operacao",
+      "col": 1,
+      "type": "frontend",
+      "label": "Conexões: ressincronizarAssinaturaSocial acrescenta comment.received e relê a assinatura"
+    },
+    {
+      "id": "event",
+      "lane": "provedor",
+      "col": 2,
+      "type": "external",
+      "label": "comment.received: conta, autor, ID estável, texto, horário e publicação"
+    },
+    {
+      "id": "webhook",
+      "lane": "servidor",
+      "col": 3,
+      "type": "route",
+      "label": "handleInboundWebhook: assinatura e organização da sessão social"
+    },
+    {
+      "id": "ingest",
+      "lane": "servidor",
+      "col": 3,
+      "type": "service",
+      "label": "ingestSocialInbound → ingerirComentarioInstagram: valida conta e ignora comentários próprios e testes"
+    },
+    {
+      "id": "identity",
+      "lane": "banco",
+      "col": 4,
+      "type": "database",
+      "label": "contatoDaRedeSocial + fn_upsert_wa_conversation: mesma ficha e conversa da DM, sem thread inventada"
+    },
+    {
+      "id": "note",
+      "lane": "banco",
+      "col": 4,
+      "type": "database",
+      "label": "conversation_notes: ID determinístico, horário original e link; duplicata retorna duplicate"
+    },
+    {
+      "id": "audit",
+      "lane": "banco",
+      "col": 4,
+      "type": "database",
+      "label": "conversation.note_added: origem e IDs de comentário e publicação"
+    },
+    {
+      "id": "inbox",
+      "lane": "operacao",
+      "col": 5,
+      "type": "frontend",
+      "label": "Inbox / ChatThread: nota interna na conversa do autor; mensagens e janela de DM preservadas"
+    }
+  ],
+  "edges": [
+    { "id": "e1", "from": "config", "to": "event", "label": "inscrição preserva eventos de DM" },
+    {
+      "id": "e2",
+      "from": "event",
+      "to": "webhook",
+      "label": "entrega autenticada; falha permite retry"
+    },
+    {
+      "id": "e3",
+      "from": "webhook",
+      "to": "ingest",
+      "label": "sessão determina organização e conta"
+    },
+    {
+      "id": "e4",
+      "from": "ingest",
+      "to": "identity",
+      "label": "identificador estável, nunca nome de usuário como chave"
+    },
+    {
+      "id": "e5",
+      "from": "identity",
+      "to": "note",
+      "label": "vincula a nota ao contato e à conversa"
+    },
+    {
+      "id": "e6",
+      "from": "ingest",
+      "to": "note",
+      "label": "PK inclui organização, sessão, conta e comentário"
+    },
+    { "id": "e7", "from": "note", "to": "audit", "label": "uma auditoria após a gravação" },
+    {
+      "id": "e8",
+      "from": "note",
+      "to": "inbox",
+      "label": "RLS e renderização existentes de notas"
+    },
+    { "id": "e9", "from": "audit", "to": "inbox", "label": "rastreia a origem da nota" }
+  ]
+}

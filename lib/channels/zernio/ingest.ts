@@ -1117,7 +1117,7 @@ export async function aplicarEdicaoZernio(
 
 /** A identidade que a DM entrega, na forma que `contact_identities` grava. */
 function identidadeDaDm(
-  social: SocialMessage,
+  social: Pick<SocialMessage, "platform" | "participantId">,
 ): { canal: CanalDeIdentidade; identificador: string } | null {
   if (!ehCanalDeIdentidade(social.platform)) return null;
   const identificador = normalizarIdentificador(social.platform, social.participantId);
@@ -1143,12 +1143,12 @@ function identidadeDaDm(
  * assume que a rede não repete o id de participante entre duas contas; se
  * repetir, a tabela ganha a coluna da conta e o unique passa a incluí-la.
  */
-async function contatoDaRedeSocial(
+export async function contatoDaRedeSocial(
   admin: SupabaseClient,
   org: string,
   identity: string,
   name: string | null,
-  social: SocialMessage,
+  social: Pick<SocialMessage, "platform" | "participantId">,
 ): Promise<string> {
   const perfil = identidadeDaDm(social);
   if (perfil) {

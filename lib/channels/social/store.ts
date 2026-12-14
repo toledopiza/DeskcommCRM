@@ -10,6 +10,17 @@ import { logger } from "@/lib/logger";
 import { inboxSupported, SOCIAL_PROVIDER } from "./catalog";
 import { listSocialAccounts, socialRequest, SocialError } from "./client";
 
+function eventosDaInbox(platform: string) {
+  return [
+    "message.received",
+    "message.sent",
+    "message.delivered",
+    "message.read",
+    "message.failed",
+    ...(platform === "instagram" ? ["comment.received"] : []),
+  ];
+}
+
 export async function readSocialIntegration(db: SupabaseClient, org: string) {
   const { data, error } = await db
     .from("channel_integrations")
@@ -249,13 +260,7 @@ export async function connectSocialInbox(
           name: `CRM ${account.platform} ${accountId.slice(-8)}`,
           url: webhookUrl,
           secret,
-          events: [
-            "message.received",
-            "message.sent",
-            "message.delivered",
-            "message.read",
-            "message.failed",
-          ],
+          events: eventosDaInbox(account.platform),
           isActive: true,
         }),
       ).webhook._id;
@@ -279,6 +284,7 @@ export async function connectSocialInbox(
 /**
  * Ressincroniza a URL da assinatura de webhook de um canal social pela ORIGEM
  * ATUAL, mantendo caminho (token), segredo e eventos (issue #2863).
+ * No Instagram, acrescenta `comment.received` quando faltar, sem remover eventos.
  *
  * ─── O defeito ──────────────────────────────────────────────────────────────
  *
@@ -302,6 +308,8 @@ export async function connectSocialInbox(
  * "only provided fields will be updated" — segredo, eventos e nome ficam como
  * estão. Isso é o que a documentação afirma, não o que esta suíte mede: o
  * provedor aqui é dublado.
+ * A inscrição de comentários é a exceção: somente `events` é enviado junto
+ * quando o Instagram ainda não o recebe; os valores existentes são preservados.
  *
  * ─── Por que religa a assinatura ─────────────────────────────────────────────
  *
@@ -319,6 +327,7 @@ export async function connectSocialInbox(
  * Não arquiva `channel_sessions` e não cria canal: a linha e os agentes
  * publicados continuam os mesmos. Idempotente — se a assinatura já está na
  * origem atual, é no-op e nada é gravado no provedor.
+ * No Instagram, o no-op também exige `comment.received` já presente.
  */
 export async function ressincronizarAssinaturaSocial(
   db: SupabaseClient,
@@ -345,24 +354,44 @@ export async function ressincronizarAssinaturaSocial(
   const assinaturas = async () =>
     z
       .object({
-        webhooks: z.array(z.object({ _id: z.string(), url: z.string(), isActive: z.boolean() })),
+        webhooks: z.array(
+          z.object({
+            _id: z.string(),
+            url: z.string(),
+            isActive: z.boolean(),
+            events: z.array(z.string()).optional(),
+          }),
+        ),
       })
       .parse(await socialRequest(integration.key, "webhooks/settings")).webhooks;
   const achada = (await assinaturas()).find((w) => w.url.endsWith(caminho));
   if (!achada) throw new SocialError("Não há assinatura de webhook para ressincronizar.", 422);
   const url = `${publicBase}${caminho}`;
+  const precisaComentarios =
+    canal.metadata.social_platform === "instagram" && !achada.events?.includes("comment.received");
   if (achada.url === url) {
     if (!achada.isActive)
       throw new SocialError(
         "O webhook foi desativado pelo provedor. Reative-o após corrigir a falha.",
         409,
       );
-    return { channel_id: canal.id, resynced: false };
+    if (!precisaComentarios) return { channel_id: canal.id, resynced: false };
   }
   await socialRequest(
     integration.key,
     "webhooks/settings",
-    { webhookId: achada._id, url, isActive: true },
+    {
+      webhookId: achada._id,
+      url,
+      isActive: true,
+      ...(precisaComentarios
+        ? {
+            events: [
+              ...new Set([...(achada.events ?? eventosDaInbox("instagram")), "comment.received"]),
+            ],
+          }
+        : {}),
+    },
     "PUT",
   );
   // Um 200 não prova a troca: um provedor que ignora o corpo responde ok e a
@@ -371,6 +400,8 @@ export async function ressincronizarAssinaturaSocial(
   const relida = (await assinaturas()).find((w) => w._id === achada._id);
   if (relida?.url !== url || !relida.isActive)
     throw new SocialError("O provedor não confirmou o novo endereço do webhook.", 502);
+  if (precisaComentarios && !relida.events?.includes("comment.received"))
+    throw new SocialError("O provedor não confirmou o recebimento de comentários.", 502);
   return { channel_id: canal.id, resynced: true };
 }
 /** 404 on a provider DELETE means a previous attempt already removed it; retries must converge. */
@@ -422,8 +453,7 @@ async function apagarAssinaturaSemId(
     .eq("organization_id", org)
     .eq("id", channelId)
     .maybeSingle();
-  if (error)
-    throw new SocialError("Não foi possível ler o canal para reconciliar o webhook.", 500);
+  if (error) throw new SocialError("Não foi possível ler o canal para reconciliar o webhook.", 500);
   const token = data?.webhook_path_token;
   if (typeof token !== "string" || token.length === 0) return;
   const caminho = `/api/v1/webhooks/channel/${token}`;
@@ -479,8 +509,7 @@ export async function apagarAssinaturaSocial(
     .eq("organization_id", org)
     .eq("id", channelId)
     .maybeSingle();
-  if (error)
-    throw new SocialError("Não foi possível ler o canal para apagar o webhook.", 500);
+  if (error) throw new SocialError("Não foi possível ler o canal para apagar o webhook.", 500);
   await apagarAssinaturaDoCanal(
     db,
     org,
